@@ -1,14 +1,15 @@
 # ============================================================
-#  Locate Anything + Segment Anything — Dockerfile
-#  支援 CPU / NVIDIA GPU (CUDA 11.8)
+#  LocateAnything (NVIDIA) + Segment Anything — GPU 版 Dockerfile
+#  需要 NVIDIA GPU + nvidia-container-toolkit
+#  CUDA 12.8（支援 Blackwell / RTX 50 系列等新顯卡，sm_120）
 # ============================================================
 
-# 使用 CUDA 基底映像（如只用 CPU 可改為 python:3.10-slim）
-FROM nvidia/cuda:11.8.0-cudnn8-runtime-ubuntu22.04
+FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04
 
-# 避免互動式提示
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
+# Hugging Face 模型快取位置（建議在 docker-compose 用 volume 掛載，避免每次重建容器都重新下載 7.8GB）
+ENV HF_HOME=/app/.cache/huggingface
 
 # ── 系統依賴 ─────────────────────────────────────
 RUN apt-get update && apt-get install -y \
@@ -23,43 +24,30 @@ RUN ln -sf /usr/bin/python3.10 /usr/bin/python && \
 
 WORKDIR /app
 
-# ── Python 基礎套件 ──────────────────────────────
+# ── PyTorch（CUDA 12.8，支援含 RTX 50 系列 Blackwell 的新顯卡）──
 RUN pip install --no-cache-dir \
-    torch==2.0.1 torchvision==0.15.2 \
-    --index-url https://download.pytorch.org/whl/cu118
+    torch torchvision \
+    --index-url https://download.pytorch.org/whl/cu128
 
-RUN pip install --no-cache-dir \
-    opencv-python-headless \
-    matplotlib \
-    Pillow \
-    gradio==4.31.0 \
-    supervision
-
-# ── Grounding DINO ───────────────────────────────
-RUN git clone https://github.com/IDEA-Research/GroundingDINO.git && \
-    cd GroundingDINO && pip install --no-cache-dir -e .
-
-# ── Segment Anything ─────────────────────────────
-RUN pip install --no-cache-dir \
-    git+https://github.com/facebookresearch/segment-anything.git
+# ── 其餘 Python 套件（transformers / SAM / Flask 等，見 requirements.txt）──
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 
 # ── 複製專案程式碼 ───────────────────────────────
-COPY pipeline.py app.py ./
+COPY app.py ./
 
-# ── 建立目錄 ─────────────────────────────────────
-RUN mkdir -p weights examples
+# ── 建立目錄（實際內容建議用 docker-compose volume 掛載，見下方說明）──
+RUN mkdir -p weights examples output
 
-# ── 下載模型權重（build 時下載，也可掛載 volume 跳過）──
-# 若不想在 build 時下載，移除下面三行，改用 volume 掛載
-RUN curl -L "https://raw.githubusercontent.com/IDEA-Research/GroundingDINO/main/groundingdino/config/GroundingDINO_SwinT_OGC.py" \
-         -o weights/GroundingDINO_SwinT_OGC.py
-RUN curl -L "https://github.com/IDEA-Research/GroundingDINO/releases/download/v0.1.0-alpha/groundingdino_swint_ogc.pth" \
-         -o weights/groundingdino_swint_ogc.pth
-RUN curl -L "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth" \
-         -o weights/sam_vit_h_4b8939.pth
+# 注意：
+#   1. 不在 build 階段下載 SAM 權重 —— 因為 docker-compose 會把 host 的
+#      ./weights 掛載到 /app/weights，build 階段下載的檔案會被掛載蓋掉，等於做白工。
+#      請先在 host 上依 README Step 5 下載好 sam_vit_h_4b8939.pth 至 ./weights/。
+#   2. LocateAnything-3B 不需要手動下載，容器第一次執行時會自動透過
+#      transformers 從 Hugging Face Hub 下載（約 7.8GB），請確保網路暢通，
+#      並透過 volume 掛載 HF_HOME 目錄以保留快取，避免每次重啟容器都重新下載。
 
-# ── 開放 Gradio 埠 ───────────────────────────────
 EXPOSE 7860
 
-# ── 啟動 Web UI ──────────────────────────────────
+# ── 啟動 Web UI（Flask）──────────────────────────
 CMD ["python", "app.py"]

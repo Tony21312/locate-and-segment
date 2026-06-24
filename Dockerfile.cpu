@@ -1,13 +1,15 @@
 # ============================================================
-#  Locate Anything + Segment Anything — CPU 版 Dockerfile
+#  LocateAnything (NVIDIA) + Segment Anything — CPU 版 Dockerfile
 #  適合沒有 NVIDIA GPU 的 Windows / Mac 使用者
-#  映像較小，推論速度較慢（每張約 30~90 秒）
+#  注意：LocateAnything-3B（3B 參數）+ SAM 在 CPU 上推論會非常慢，
+#       建議僅用於測試，正式使用請改用 GPU 版（Dockerfile）。
 # ============================================================
 
 FROM python:3.10-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
+ENV HF_HOME=/app/.cache/huggingface
 
 RUN apt-get update && apt-get install -y \
     git curl wget \
@@ -16,30 +18,30 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /app
 
-# PyTorch CPU 版本
+# ── PyTorch CPU 版本 ─────────────────────────────
 RUN pip install --no-cache-dir \
-    torch==2.0.1 torchvision==0.15.2 \
+    torch torchvision \
     --index-url https://download.pytorch.org/whl/cpu
 
-RUN pip install --no-cache-dir \
-    opencv-python-headless matplotlib Pillow gradio==4.31.0
+# ── 其餘 Python 套件（見 requirements.txt）───────
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 
-RUN git clone https://github.com/IDEA-Research/GroundingDINO.git && \
-    cd GroundingDINO && pip install --no-cache-dir -e .
+# ── 複製專案程式碼 ───────────────────────────────
+COPY app.py ./
 
-RUN pip install --no-cache-dir \
-    git+https://github.com/facebookresearch/segment-anything.git
+RUN mkdir -p weights examples output
 
-COPY pipeline.py app.py ./
-RUN mkdir -p weights examples
-
-# 輕量 SAM 模型（vit_b ~375MB，速度較快適合 CPU）
-RUN curl -L "https://raw.githubusercontent.com/IDEA-Research/GroundingDINO/main/groundingdino/config/GroundingDINO_SwinT_OGC.py" \
-         -o weights/GroundingDINO_SwinT_OGC.py
-RUN curl -L "https://github.com/IDEA-Research/GroundingDINO/releases/download/v0.1.0-alpha/groundingdino_swint_ogc.pth" \
-         -o weights/groundingdino_swint_ogc.pth
-RUN curl -L "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth" \
-         -o weights/sam_vit_h_4b8939.pth
+# 注意：
+#   1. 不在 build 階段下載 SAM 權重，理由同 GPU 版 Dockerfile —— docker-compose
+#      會把 host 的 ./weights 掛載到 /app/weights，蓋掉 build 時下載的內容。
+#      請先在 host 上下載好權重至 ./weights/ 再啟動容器。
+#      CPU 環境建議改用較小、較快的 vit_b 權重：
+#        curl -L "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth" \
+#             -o weights/sam_vit_b_01ec64.pth
+#      並在 UI 的「SAM Checkpoint」「SAM Model Type」改成對應的 vit_b 設定。
+#   2. LocateAnything-3B 會在第一次執行時自動下載（約 7.8GB），請確保網路暢通，
+#      並透過 volume 掛載 HF_HOME 目錄保留快取。
 
 EXPOSE 7860
 CMD ["python", "app.py"]
