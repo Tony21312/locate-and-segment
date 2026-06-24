@@ -1,0 +1,16 @@
+# LocateAnything-3B（transformers, trust_remote_code）所需
+transformers
+accelerate
+huggingface_hub
+einops
+timm
+ 
+# Segment Anything
+segment-anything
+ 
+# Web UI 與影像處理
+flask
+opencv-python-headless
+matplotlib
+numpy
+pillow

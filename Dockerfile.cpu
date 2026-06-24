@@ -1,0 +1,45 @@
+# ============================================================
+#  Locate Anything + Segment Anything — CPU 版 Dockerfile
+#  適合沒有 NVIDIA GPU 的 Windows / Mac 使用者
+#  映像較小，推論速度較慢（每張約 30~90 秒）
+# ============================================================
+
+FROM python:3.10-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y \
+    git curl wget \
+    libgl1 libglib2.0-0 libsm6 libxext6 libxrender-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# PyTorch CPU 版本
+RUN pip install --no-cache-dir \
+    torch==2.0.1 torchvision==0.15.2 \
+    --index-url https://download.pytorch.org/whl/cpu
+
+RUN pip install --no-cache-dir \
+    opencv-python-headless matplotlib Pillow gradio==4.31.0
+
+RUN git clone https://github.com/IDEA-Research/GroundingDINO.git && \
+    cd GroundingDINO && pip install --no-cache-dir -e .
+
+RUN pip install --no-cache-dir \
+    git+https://github.com/facebookresearch/segment-anything.git
+
+COPY pipeline.py app.py ./
+RUN mkdir -p weights examples
+
+# 輕量 SAM 模型（vit_b ~375MB，速度較快適合 CPU）
+RUN curl -L "https://raw.githubusercontent.com/IDEA-Research/GroundingDINO/main/groundingdino/config/GroundingDINO_SwinT_OGC.py" \
+         -o weights/GroundingDINO_SwinT_OGC.py
+RUN curl -L "https://github.com/IDEA-Research/GroundingDINO/releases/download/v0.1.0-alpha/groundingdino_swint_ogc.pth" \
+         -o weights/groundingdino_swint_ogc.pth
+RUN curl -L "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth" \
+         -o weights/sam_vit_h_4b8939.pth
+
+EXPOSE 7860
+CMD ["python", "app.py"]

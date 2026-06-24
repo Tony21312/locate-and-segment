@@ -1,0 +1,49 @@
+# ============================================================
+#  docker compose up
+# ============================================================
+
+services:
+
+  # ── GPU 版（需要 NVIDIA GPU + nvidia-container-toolkit）──
+  locate-segment-gpu:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: locate-segment:gpu
+    container_name: locate-segment-gpu
+    ports:
+      - "7860:7860"
+    volumes:
+      # 掛載 weights 目錄（避免每次 build 重新下載）
+      - ./weights:/app/weights
+      # 掛載 examples 目錄（放測試圖片）
+      - ./examples:/app/examples
+      # 掛載輸出目錄
+      - ./output:/app/output
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+    profiles: ["gpu"]
+
+  # ── CPU 版（無 GPU 也能跑，Windows / Mac 適用）──────────
+  locate-segment-cpu:
+    build:
+      context: .
+      dockerfile: Dockerfile.cpu
+    image: locate-segment:cpu
+    container_name: locate-segment-cpu
+    ports:
+      - "7860:7860"
+    volumes:
+      - ./weights:/app/weights
+      - ./examples:/app/examples
+      - ./output:/app/output
+    restart: unless-stopped
+    profiles: ["cpu"]
